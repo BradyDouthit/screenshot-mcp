@@ -7,6 +7,8 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { chromium, Browser, Page } from 'playwright';
+import { writeFile, mkdir } from 'fs/promises';
+import { dirname, resolve } from 'path';
 
 interface ActionConfig {
   type: 'click' | 'type' | 'wait' | 'scroll' | 'hover';
@@ -21,6 +23,7 @@ interface ScreenshotConfig {
   height?: number;
   fullPage?: boolean;
   actions?: ActionConfig[];
+  savePath?: string;
 }
 
 const server = new Server(
@@ -90,6 +93,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                 },
                 required: ['type'],
               },
+            },
+            savePath: {
+              type: 'string',
+              description: 'Optional file path to save the screenshot (e.g., /path/to/screenshot.png). Parent directory will be created if it doesn\'t exist.',
             },
           },
           required: ['url'],
@@ -202,29 +209,43 @@ async function takeScreenshot(page: Page, fullPage: boolean): Promise<Buffer> {
   });
 }
 
+async function saveScreenshotToFile(screenshot: Buffer, savePath: string): Promise<void> {
+  const absolutePath = resolve(savePath);
+  const dir = dirname(absolutePath);
+
+  await mkdir(dir, { recursive: true });
+  await writeFile(absolutePath, screenshot);
+}
+
 async function handleScreenshotRequest(config: ScreenshotConfig) {
-  const { url, width = 1280, height = 720, fullPage = false, actions = [] } = config;
+  const { url, width = 1280, height = 720, fullPage = false, actions = [], savePath } = config;
 
   validateUrl(url);
 
   const browser = await createBrowser();
   try {
     const page = await createPage(browser, width, height);
-    
+
     await page.goto(url, { waitUntil: 'networkidle' });
-    
+
     if (actions.length > 0) {
       await executeActions(page, actions);
     }
-    
+
     const screenshot = await takeScreenshot(page, fullPage);
-    
+
+    if (savePath) {
+      await saveScreenshotToFile(screenshot, savePath);
+    }
+
     const actionsText = actions.length > 0 ? ` after ${actions.length} action${actions.length > 1 ? 's' : ''}` : '';
+    const saveText = savePath ? `\nSaved to: ${resolve(savePath)}` : '';
+
     return {
       content: [
         {
           type: 'text',
-          text: `Screenshot captured from ${url} (${width}x${height}${fullPage ? ', full page' : ''})${actionsText}`,
+          text: `Screenshot captured from ${url} (${width}x${height}${fullPage ? ', full page' : ''})${actionsText}${saveText}`,
         },
         {
           type: 'image',
